@@ -426,4 +426,4 @@ SELECT COUNT(*) FROM pending_messages;
 - `pending_messages` 在空闲状态下为 `0`。
 - 重启后未再出现 `Plugin export is not a function`。
 
-本轮验证环境使用 OpenCode `1.18.3.jing`。官方 OpenCode 版本兼容性仍需在干净环境中单独验证。
+本轮验证环境使用 OpenCode `1.18.3`。其他 OpenCode 版本兼容性仍需在干净环境中单独验证。

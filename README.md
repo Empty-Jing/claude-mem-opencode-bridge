@@ -1,5 +1,7 @@
 # claude-mem OpenCode OAuth Bridge
 
+[![CI](https://github.com/Empty-Jing/claude-mem-opencode-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Empty-Jing/claude-mem-opencode-bridge/actions/workflows/ci.yml)
+
 [简体中文](README.zh-CN.md) | [Architecture](docs/architecture.zh-CN.md) | [Troubleshooting](docs/troubleshooting.md)
 
 An unofficial, local-only bridge that lets [claude-mem](https://github.com/thedotmack/claude-mem) `13.12.0` use an [OpenCode](https://github.com/anomalyco/opencode)-managed ChatGPT OAuth session for memory compression. It exposes the minimal non-streaming OpenAI Chat Completions surface required by `claude-mem`; it is not a general OpenAI API proxy.
@@ -19,13 +21,13 @@ Experimental. The complete flow has been verified on Linux with:
 | Component | Verified version |
 |---|---|
 | claude-mem | `13.12.0` |
-| OpenCode | `1.18.3.jing` |
+| OpenCode | `1.18.3` |
 | Node.js | `25.2.1` |
 | Bun | `1.3.14` |
 | Service manager | systemd user service |
 | Compression model | `openai/gpt-5.3-codex-spark` |
 
-Official OpenCode releases may work because the bridge uses the public Plugin SDK, but they have not yet been clean-room verified by this project.
+Other OpenCode versions may work because the bridge uses the public Plugin SDK, but they have not yet been clean-room verified by this project.
 
 ## Requirements
 
@@ -78,6 +80,18 @@ Custom `CLAUDE_MEM_DATA_DIR` locations are not supported; the bridge uses `~/.cl
    ```
 
 The installer does not accept or copy an OAuth token. It generates a separate random local Bridge Token and stores it in `~/.claude-mem/settings.json` with mode `600`.
+
+## Install With An AI Agent
+
+This repository includes [AGENTS.md](AGENTS.md), which defines a credential-safe installation protocol for coding agents. After cloning the repository, give the agent this instruction:
+
+```text
+Read AGENTS.md and install this bridge for the current user. Follow every
+safety gate, show me the dry-run result before making global changes, and
+never read or print authentication files, Bridge Tokens, or memory data.
+```
+
+The agent must pause after `./install.sh --dry-run` and obtain confirmation before changing global OpenCode, claude-mem, or systemd user files. OpenCode must still be restarted manually before the bridge health check can pass.
 
 ## What The Installer Changes
 

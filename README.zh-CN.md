@@ -1,5 +1,7 @@
 # claude-mem OpenCode OAuth Bridge
 
+[![CI](https://github.com/Empty-Jing/claude-mem-opencode-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/Empty-Jing/claude-mem-opencode-bridge/actions/workflows/ci.yml)
+
 [English](README.md) | [架构说明](docs/architecture.zh-CN.md) | [故障排查](docs/troubleshooting.md)
 
 这是一个非官方、本机专用的协议桥，让 [claude-mem](https://github.com/thedotmack/claude-mem) `13.12.0` 复用 [OpenCode](https://github.com/anomalyco/opencode) 管理的 ChatGPT OAuth 会话完成记忆压缩。它只实现 `claude-mem` 所需的最小非流式 OpenAI Chat Completions 接口，不是通用 OpenAI API 代理。
@@ -19,13 +21,13 @@
 | 组件 | 已验证版本 |
 |---|---|
 | claude-mem | `13.12.0` |
-| OpenCode | `1.18.3.jing` |
+| OpenCode | `1.18.3` |
 | Node.js | `25.2.1` |
 | Bun | `1.3.14` |
 | 服务管理 | systemd 用户服务 |
 | 压缩模型 | `openai/gpt-5.3-codex-spark` |
 
-桥接器使用公开 Plugin SDK，因此官方 OpenCode 版本可能兼容，但本项目尚未完成官方版本的干净环境验证。
+桥接器使用公开 Plugin SDK，因此其他 OpenCode 版本可能兼容，但本项目尚未完成其他版本的干净环境验证。
 
 ## 前置条件
 
@@ -78,6 +80,18 @@
    ```
 
 安装器不会接收或复制 OAuth Token。它会生成独立的随机 Bridge Token，并以 `600` 权限写入 `~/.claude-mem/settings.json`。
+
+## 使用 AI Agent 安装
+
+仓库中的 [AGENTS.md](AGENTS.md) 定义了面向编码 Agent 的凭据安全安装流程。克隆仓库后，可以向 Agent 发送以下指令：
+
+```text
+请先阅读 AGENTS.md，然后为当前用户安装本桥接器。必须遵守所有安全
+门禁，修改全局配置前先向我展示 dry-run 结果，禁止读取或输出认证文件、
+Bridge Token 和记忆数据。
+```
+
+Agent 必须在执行 `./install.sh --dry-run` 后暂停并获得确认，才能修改全局 OpenCode、claude-mem 或 systemd 用户文件。安装后仍需由用户完全重启 OpenCode，桥健康检查才能通过。
 
 ## 安装器修改内容
 
