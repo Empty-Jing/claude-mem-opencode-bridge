@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20.12.0"
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check src/claude-mem.js
+          node --check src/claude-mem-opencode-bridge.js
+
+      - name: Check JSON files
+        run: |
+          node -e 'for (const file of process.argv.slice(1)) JSON.parse(require("node:fs").readFileSync(file, "utf8"))' \
+            config/settings.example.json .markdownlint.json
+
+      - name: Check shell scripts
+        run: shellcheck install.sh uninstall.sh tests/install-smoke.sh
+
+      - name: Exercise installer read-only paths
+        run: |
+          bash install.sh --help
+          HOME="$RUNNER_TEMP/bridge-home" bash install.sh --dry-run
+
+      - name: Test repeat install and uninstall
+        run: bash tests/install-smoke.sh
+
+      - name: Check example systemd unit
+        run: systemd-analyze verify config/claude-mem-worker.service
+
+      - name: Check Markdown
+        run: npx --yes markdownlint-cli2@0.18.1 "*.md" "docs/*.md"
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2

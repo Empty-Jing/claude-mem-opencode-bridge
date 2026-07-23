@@ -1,0 +1,16 @@
+claude-mem OpenCode OAuth Bridge
+Copyright 2026 claude-mem OpenCode OAuth Bridge contributors
+
+This is an unofficial integration project. It is not affiliated with or
+endorsed by claude-mem, OpenCode, OpenAI, or Anthropic.
+
+This project is designed to interoperate with Claude-Mem:
+  Claude-Mem
+  Copyright 2026 Alex Newman
+  https://github.com/thedotmack/claude-mem
+  Licensed under the Apache License, Version 2.0.
+
+The upstream-generated claude-mem Bundle is not distributed by this project.
+Users obtain it directly through the official Claude-Mem installer. OpenCode,
+OpenAI, ChatGPT, Claude, and Anthropic names are used only to describe
+interoperability; their respective owners retain all rights in those names.

@@ -1,0 +1,9 @@
+{
+  "CLAUDE_MEM_RUNTIME": "worker",
+  "CLAUDE_MEM_PROVIDER": "openrouter",
+  "CLAUDE_MEM_OPENROUTER_API_KEY": "<BRIDGE_TOKEN>",
+  "CLAUDE_MEM_OPENROUTER_MODEL": "gpt-5.3-codex-spark",
+  "CLAUDE_MEM_OPENROUTER_BASE_URL": "http://127.0.0.1:37710/v1",
+  "CLAUDE_MEM_OPENROUTER_APP_NAME": "claude-mem-opencode-bridge",
+  "CLAUDE_MEM_EXCLUDED_PROJECTS": "/home/<USER>/.claude-mem/opencode-bridge-workdir,/home/<USER>/.claude-mem/opencode-bridge-workdir/**"
+}

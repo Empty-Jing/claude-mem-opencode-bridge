@@ -1,0 +1,18 @@
+[Unit]
+Description=Claude Mem Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment="HOME=%h"
+Environment="PATH=%h/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment=CLAUDE_MEM_WORKER_HOST=127.0.0.1
+Environment=CLAUDE_MEM_WORKER_PORT=37700
+WorkingDirectory=%h/.claude/plugins/marketplaces/thedotmack/plugin/scripts
+ExecStart="%h/.bun/bin/bun" "%h/.claude/plugins/marketplaces/thedotmack/plugin/scripts/worker-service.cjs"
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

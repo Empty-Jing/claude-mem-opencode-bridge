@@ -1,0 +1,28 @@
+# Local credentials and overrides
+.env
+.env.*
+!.env.example
+*.local.json
+config/settings.json
+settings.json
+
+# Generated or upstream runtime files
+claude-mem-vendor.js
+.claude-mem/
+.opencode/
+node_modules/
+
+# Test and tool output
+coverage/
+dist/
+artifacts/
+*.log
+*.pid
+
+# Editor and operating-system files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
