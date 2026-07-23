@@ -28,7 +28,9 @@ jobs:
             config/settings.example.json .markdownlint.json package.json
 
       - name: Check shell scripts
-        run: shellcheck install.sh uninstall.sh tests/install-smoke.sh
+        run: >-
+          shellcheck install.sh uninstall.sh tests/install-smoke.sh
+          tests/systemd-unit-smoke.sh
 
       - name: Exercise installer read-only paths
         run: |
@@ -39,7 +41,7 @@ jobs:
         run: bash tests/install-smoke.sh
 
       - name: Check example systemd unit
-        run: systemd-analyze verify config/claude-mem-worker.service
+        run: bash tests/systemd-unit-smoke.sh
 
       - name: Check Markdown
         run: npx --yes markdownlint-cli2@0.18.1 "*.md" "docs/*.md"
