@@ -1,0 +1,15 @@
+[Unit]
+Description=OpenAI-compatible bridge from claude-mem to OpenCode
+Requires=claude-mem-opencode.service
+After=claude-mem-opencode.service
+
+[Service]
+Type=simple
+UnsetEnvironment=HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_TAB_ID HERDR_WORKSPACE_ID
+EnvironmentFile=%h/.claude-mem/opencode-server.env
+ExecStart=/usr/local/bin/node %h/.local/lib/claude-mem-opencode-bridge/bridge.mjs
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

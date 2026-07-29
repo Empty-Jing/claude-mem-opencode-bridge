@@ -1,0 +1,14 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "ssh_mcp": {
+      "enabled": false
+    },
+    "yocto_agent": {
+      "enabled": false
+    },
+    "gitnexus": {
+      "enabled": false
+    }
+  }
+}

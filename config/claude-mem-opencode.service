@@ -1,0 +1,17 @@
+[Unit]
+Description=Dedicated OpenCode server for claude-mem compression
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.claude-mem/opencode-bridge-workdir
+UnsetEnvironment=HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_TAB_ID HERDR_WORKSPACE_ID
+Environment=OPENCODE_PURE=1
+Environment=OPENCODE_CONFIG=%h/.local/lib/claude-mem-opencode-bridge/opencode.json
+EnvironmentFile=%h/.claude-mem/opencode-server.env
+ExecStart=%h/.opencode/bin/opencode serve --pure --hostname 127.0.0.1 --port 37711
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

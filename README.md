@@ -4,59 +4,51 @@
 
 [简体中文](README.zh-CN.md) | [Architecture](docs/architecture.zh-CN.md) | [Troubleshooting](docs/troubleshooting.md)
 
-An unofficial, local-only bridge that lets [claude-mem](https://github.com/thedotmack/claude-mem) `13.12.0` use an [OpenCode](https://github.com/anomalyco/opencode)-managed ChatGPT OAuth session for memory compression. It exposes the minimal non-streaming OpenAI Chat Completions surface required by `claude-mem`; it is not a general OpenAI API proxy.
+An unofficial, local-only bridge that lets [claude-mem](https://github.com/thedotmack/claude-mem) `13.12.4` use an [OpenCode](https://github.com/anomalyco/opencode)-managed ChatGPT OAuth session for memory compression. It implements only the non-streaming OpenAI Chat Completions surface required by `claude-mem`; it is not a general OpenAI API proxy.
 
 This project is not affiliated with or endorsed by claude-mem, OpenCode, OpenAI, or Anthropic.
 
-## Why This Exists
+## Architecture
 
-`claude-mem` can send compression requests to an OpenRouter-style endpoint. This bridge accepts those requests on `127.0.0.1`, creates a temporary hidden OpenCode session, runs `openai/gpt-5.3-codex-spark` through OpenCode's existing OAuth provider, returns an OpenAI-compatible response, and deletes the temporary session.
+The bridge no longer runs as a plugin inside an interactive OpenCode process. The installer creates three systemd user services:
 
-The bridge never reads or copies OpenCode's OAuth credential files.
+| Service | Address | Purpose |
+|---|---|---|
+| `claude-mem-worker.service` | `127.0.0.1:37700` | Receives and stores claude-mem events |
+| `claude-mem-opencode.service` | `127.0.0.1:37711` | Dedicated `opencode serve --pure` inference process |
+| `claude-mem-opencode-bridge.service` | `127.0.0.1:37710` | OpenAI-compatible adapter for the Worker |
 
-## Status
+The dedicated OpenCode service clears Herdr environment variables, runs with `--pure`, and requires HTTP Basic Auth on port `37711`. The bridge creates temporary OpenCode sessions, invokes the hidden `claude-mem-compressor` agent with `openai/gpt-5.6-luna-fast`, converts the response, and deletes each session. It never reads or copies OpenCode OAuth credential files.
 
-Experimental. The complete flow has been verified on Linux with:
-
-| Component | Verified version |
-|---|---|
-| claude-mem | `13.12.0` |
-| OpenCode | `1.18.3` |
-| Node.js | `25.2.1` |
-| Bun | `1.3.14` |
-| Service manager | systemd user service |
-| Compression model | `openai/gpt-5.3-codex-spark` |
-
-Other OpenCode versions may work because the bridge uses the public Plugin SDK, but they have not yet been clean-room verified by this project.
+A normally completed empty model response is returned as HTTP `200` with empty Assistant content. This is the claude-mem protocol signal for intentionally skipping an observation; only an empty response without a normal `finish: stop` state is treated as an error.
 
 ## Requirements
 
 - Linux with a working systemd user session.
 - Node.js `>=20.12.0`.
 - OpenCode installed and authenticated with an OpenAI/ChatGPT OAuth account.
-- Access to `openai/gpt-5.3-codex-spark` in `opencode models`.
-- `claude-mem 13.12.0` installed for OpenCode.
+- Access to `openai/gpt-5.6-luna-fast` in `opencode models`.
+- `claude-mem 13.12.4` installed for OpenCode.
 - Bun, normally installed by the official `claude-mem` installer.
-- Runtime paths without whitespace, as required by the generated systemd unit.
+- Runtime paths without whitespace, as required by the generated systemd units.
 
-Windows and macOS are not supported by the installer in this release.
-Custom `CLAUDE_MEM_DATA_DIR` locations are not supported; the bridge uses `~/.claude-mem`.
+Windows, macOS, and custom `CLAUDE_MEM_DATA_DIR` locations are not supported by this installer.
 
 ## Quick Start
 
-1. Install the pinned upstream version for OpenCode:
+1. Install the pinned upstream version:
 
    ```bash
-   npx claude-mem@13.12.0 install --ide opencode
+   npx claude-mem@13.12.4 install --ide opencode
    ```
 
-2. Confirm that OpenCode is logged in and the target model is available:
+2. Confirm OpenCode authentication and model availability:
 
    ```bash
    opencode models
    ```
 
-3. Clone this repository and inspect the planned paths:
+3. Inspect the installation without changing files:
 
    ```bash
    git clone https://github.com/Empty-Jing/claude-mem-opencode-bridge.git
@@ -64,47 +56,39 @@ Custom `CLAUDE_MEM_DATA_DIR` locations are not supported; the bridge uses `~/.cl
    ./install.sh --dry-run
    ```
 
-4. Install the bridge:
+4. Install and start the services:
 
    ```bash
    ./install.sh
    ```
 
-5. Completely quit and restart OpenCode. Plugins and agents are loaded only at startup.
-
-6. Verify both local services:
+5. Verify all three endpoints:
 
    ```bash
-   curl http://127.0.0.1:37700/health
-   curl http://127.0.0.1:37710/health
+   curl --fail http://127.0.0.1:37700/health
+   set -a; source ~/.claude-mem/opencode-server.env; set +a
+   curl --fail --user "$OPENCODE_SERVER_USERNAME:$OPENCODE_SERVER_PASSWORD" \
+     http://127.0.0.1:37711/global/health
+   curl --fail http://127.0.0.1:37710/health
    ```
 
-The installer does not accept or copy an OAuth token. It generates a separate random local Bridge Token and stores it in `~/.claude-mem/settings.json` with mode `600`.
+No interactive OpenCode restart is required. The installer generates a separate random Bridge Token and stores it in `~/.claude-mem/settings.json` with mode `600`; it does not accept or copy an OAuth token.
 
-## Install With An AI Agent
-
-This repository includes [AGENTS.md](AGENTS.md), which defines a credential-safe installation protocol for coding agents. After cloning the repository, give the agent this instruction:
-
-```text
-Read AGENTS.md and install this bridge for the current user. Follow every
-safety gate, show me the dry-run result before making global changes, and
-never read or print authentication files, Bridge Tokens, or memory data.
-```
-
-The agent must pause after `./install.sh --dry-run` and obtain confirmation before changing global OpenCode, claude-mem, or systemd user files. OpenCode must still be restarted manually before the bridge health check can pass.
-
-## What The Installer Changes
+## Installed Files
 
 | Source | Destination |
 |---|---|
-| `src/claude-mem.js` | `~/.config/opencode/plugins/claude-mem.js` |
-| `src/claude-mem-opencode-bridge.js` | `~/.config/opencode/plugins/claude-mem-opencode-bridge.js` |
+| `src/bridge.mjs` | `~/.local/lib/claude-mem-opencode-bridge/bridge.mjs` |
+| `config/opencode.json` | `~/.local/lib/claude-mem-opencode-bridge/opencode.json` |
 | `src/claude-mem-compressor.md` | `~/.config/opencode/agent/claude-mem-compressor.md` |
-| generated service | `~/.config/systemd/user/claude-mem-worker.service` |
+| generated OpenCode credentials | `~/.claude-mem/opencode-server.env` |
+| generated Worker unit | `~/.config/systemd/user/claude-mem-worker.service` |
+| generated OpenCode unit | `~/.config/systemd/user/claude-mem-opencode.service` |
+| generated Bridge unit | `~/.config/systemd/user/claude-mem-opencode-bridge.service` |
 
-Before replacing the upstream OpenCode plugin, the installer saves its generated bundle as `~/.config/opencode/claude-mem-vendor.js`. It records original managed files and settings under `~/.claude-mem/opencode-bridge-state/` so uninstall can restore them without replacing unrelated settings.
+The installer does not replace `~/.config/opencode/plugins/claude-mem.js`. When upgrading from the former plugin-based bridge, it restores the saved official bundle before removing the legacy bridge plugin. Original managed files, service states, and settings fields are recorded under `~/.claude-mem/opencode-bridge-state/`.
 
-Supported installer options:
+Supported options:
 
 ```bash
 ./install.sh --dry-run
@@ -117,34 +101,21 @@ Supported installer options:
 ./uninstall.sh
 ```
 
-Uninstall restores the original managed files and only the settings fields changed by this project. It does not delete `claude-mem.db`, Chroma data, logs, or other stored memories. Completely restart OpenCode after uninstalling.
+Uninstall restores original managed files, service states, and only the settings fields changed by this project. It does not delete `claude-mem.db`, Chroma data, logs, the official claude-mem plugin, or other stored memories.
 
 ## Security Model
 
-- Both HTTP services bind to `127.0.0.1` only.
+- All HTTP listeners bind to `127.0.0.1` only.
 - Compression requests require a random Bearer token separate from OAuth credentials.
-- Bearer tokens are compared with a constant-time comparison.
-- The hidden compression agent denies all tools by default.
-- The bridge also disables known tools in each prompt request for compatibility with older OpenCode versions.
-- Request bodies are limited to `2 MiB`.
-- Responses use `Cache-Control: no-store`.
-- Temporary OpenCode sessions use a dedicated excluded work directory and are deleted on a best-effort basis.
+- The dedicated OpenCode API requires a separate random Basic Auth password.
+- Bearer tokens use a timing-safe comparison.
+- The compression agent denies all tools; the request also disables known tools.
+- Request bodies are limited to `2 MiB` and responses use `Cache-Control: no-store`.
+- The Bridge is single-concurrency with at most eight waiting requests.
+- Temporary OpenCode sessions use an excluded work directory and are deleted on a best-effort basis.
+- Herdr process variables are removed from both dedicated services.
 
-Conversation content sent to the bridge is processed by the model provider configured in OpenCode. Review OpenCode and provider privacy policies before using this with sensitive material.
-
-See [SECURITY.md](SECURITY.md) for reporting and operational guidance.
-
-## Upgrade Notes
-
-This integration is pinned to `claude-mem 13.12.0`. Running the upstream installer or repair command can overwrite `~/.config/opencode/plugins/claude-mem.js`.
-
-After upgrading `claude-mem`:
-
-1. Check upstream release notes and Plugin exports.
-2. Verify the generated Bundle still has a callable default `ClaudeMemPlugin` export.
-3. Update this project's pinned version and compatibility table.
-4. Run clean-room install, repeat-install, uninstall, and end-to-end memory tests.
-5. Reinstall this bridge only after compatibility is confirmed.
+Conversation content is still processed by the model provider configured in OpenCode. Review OpenCode and provider privacy policies before using sensitive material. See [SECURITY.md](SECURITY.md).
 
 ## Documentation
 

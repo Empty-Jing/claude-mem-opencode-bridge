@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-CLAUDE_MEM_VERSION="13.12.0"
+CLAUDE_MEM_VERSION="13.12.4"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 OPENCODE_CONFIG_DIR="${OPENCODE_CONFIG_DIR:-$XDG_CONFIG_HOME/opencode}"
@@ -10,11 +10,17 @@ PLUGIN_DIR="$OPENCODE_CONFIG_DIR/plugins"
 AGENT_DIR="$OPENCODE_CONFIG_DIR/agent"
 DATA_DIR="$HOME/.claude-mem"
 SETTINGS_PATH="$DATA_DIR/settings.json"
+OPENCODE_ENV_PATH="$DATA_DIR/opencode-server.env"
 WORKDIR="$DATA_DIR/opencode-bridge-workdir"
 STATE_DIR="$DATA_DIR/opencode-bridge-state"
 ORIGINAL_DIR="$STATE_DIR/original"
+RUNTIME_DIR="$HOME/.local/lib/claude-mem-opencode-bridge"
+BRIDGE_RUNTIME_PATH="$RUNTIME_DIR/bridge.mjs"
+OPENCODE_RUNTIME_CONFIG="$RUNTIME_DIR/opencode.json"
 SERVICE_DIR="$XDG_CONFIG_HOME/systemd/user"
-SERVICE_PATH="$SERVICE_DIR/claude-mem-worker.service"
+WORKER_SERVICE_PATH="$SERVICE_DIR/claude-mem-worker.service"
+OPENCODE_SERVICE_PATH="$SERVICE_DIR/claude-mem-opencode.service"
+BRIDGE_SERVICE_PATH="$SERVICE_DIR/claude-mem-opencode-bridge.service"
 UPSTREAM_ROOT="${CLAUDE_MEM_ROOT:-$HOME/.claude/plugins/marketplaces/thedotmack}"
 VERSION_MARKER="$UPSTREAM_ROOT/.install-version"
 WORKER_SCRIPT="${CLAUDE_MEM_WORKER_SCRIPT:-$UPSTREAM_ROOT/plugin/scripts/worker-service.cjs}"
@@ -25,11 +31,11 @@ usage() {
   cat <<'EOF'
 Usage: ./install.sh [--dry-run] [--no-start]
 
-Installs the claude-mem OpenCode bridge for the current Linux user.
+Installs the isolated claude-mem OpenCode bridge for the current Linux user.
 
 Options:
   --dry-run   Show resolved paths and preflight results without changing files.
-  --no-start  Install files but do not enable or start the systemd user service.
+  --no-start  Install files but do not enable or start the systemd user services.
   -h, --help  Show this help.
 EOF
 }
@@ -60,6 +66,18 @@ backup_once() {
   fi
 }
 
+save_service_state() {
+  local service=$1
+  local state_file=$2
+  if [[ -f "$state_file" ]]; then
+    return
+  fi
+  {
+    systemctl --user is-enabled "$service" 2>/dev/null || true
+    systemctl --user is-active "$service" 2>/dev/null || true
+  } >"$state_file"
+}
+
 for argument in "$@"; do
   case "$argument" in
     --dry-run) DRY_RUN=true ;;
@@ -79,9 +97,13 @@ if $DRY_RUN; then
   log "dry run; no files will be changed"
   log "OpenCode config: $OPENCODE_CONFIG_DIR"
   log "claude-mem data: $DATA_DIR"
+  log "OpenCode server credentials: $OPENCODE_ENV_PATH"
+  log "bridge runtime: $RUNTIME_DIR"
   log "upstream install: $UPSTREAM_ROOT"
   log "worker script: $WORKER_SCRIPT"
-  log "systemd service: $SERVICE_PATH"
+  log "worker service: $WORKER_SERVICE_PATH"
+  log "OpenCode service: $OPENCODE_SERVICE_PATH"
+  log "bridge service: $BRIDGE_SERVICE_PATH"
   log "node: ${NODE_BIN:-not found}"
   log "bun: ${BUN_BIN:-not found}"
   log "opencode: ${OPENCODE_BIN:-not found}"
@@ -112,40 +134,47 @@ INSTALLED_VERSION="$("$NODE_BIN" -e '
 [[ "$INSTALLED_VERSION" == "$CLAUDE_MEM_VERSION" ]] || fail \
   "expected claude-mem $CLAUDE_MEM_VERSION, found ${INSTALLED_VERSION:-unknown}"
 [[ -f "$WORKER_SCRIPT" ]] || fail "worker script not found: $WORKER_SCRIPT"
-[[ "$HOME$BUN_BIN$WORKER_SCRIPT" != *[[:space:]]* ]] || fail \
-  "paths containing whitespace are not supported by the generated systemd unit"
 
-mkdir -p -- "$PLUGIN_DIR" "$AGENT_DIR" "$DATA_DIR" "$WORKDIR" "$ORIGINAL_DIR" "$SERVICE_DIR"
-chmod 700 "$DATA_DIR" "$WORKDIR" "$STATE_DIR" "$ORIGINAL_DIR"
+for path in "$HOME" "$NODE_BIN" "$BUN_BIN" "$OPENCODE_BIN" "$WORKER_SCRIPT"; do
+  [[ "$path" != *[[:space:]]* ]] || fail \
+    "paths containing whitespace are not supported by the generated systemd units"
+done
+
+mkdir -p -- \
+  "$PLUGIN_DIR" "$AGENT_DIR" "$DATA_DIR" "$WORKDIR" "$ORIGINAL_DIR" \
+  "$RUNTIME_DIR" "$SERVICE_DIR"
+chmod 700 "$DATA_DIR" "$WORKDIR" "$STATE_DIR" "$ORIGINAL_DIR" "$RUNTIME_DIR"
 
 VENDOR_PATH="$OPENCODE_CONFIG_DIR/claude-mem-vendor.js"
 PLUGIN_PATH="$PLUGIN_DIR/claude-mem.js"
-BRIDGE_PATH="$PLUGIN_DIR/claude-mem-opencode-bridge.js"
+LEGACY_BRIDGE_PATH="$PLUGIN_DIR/claude-mem-opencode-bridge.js"
 AGENT_PATH="$AGENT_DIR/claude-mem-compressor.md"
 
-if [[ ! -f "$VENDOR_PATH" ]]; then
-  [[ -f "$PLUGIN_PATH" ]] || fail \
-    "official OpenCode plugin not found; rerun the official claude-mem installer"
-  if grep -q 'claude-mem-vendor\.js' "$PLUGIN_PATH"; then
-    fail "the current plugin is already the bridge wrapper, but the vendor bundle is missing; rerun the official claude-mem installer"
-  fi
-  cp -- "$PLUGIN_PATH" "$VENDOR_PATH"
-  : >"$STATE_DIR/vendor-created"
-  log "saved the official plugin bundle as $VENDOR_PATH"
-elif grep -q 'claude-mem-vendor\.js' "$VENDOR_PATH"; then
-  fail "vendor bundle appears to contain the bridge wrapper: $VENDOR_PATH"
+if [[ -f "$PLUGIN_PATH" ]] && grep -q 'claude-mem-vendor\.js' "$PLUGIN_PATH"; then
+  [[ -f "$VENDOR_PATH" ]] || fail \
+    "the legacy wrapper is installed, but its official vendor bundle is missing: $VENDOR_PATH"
+  install -m 0644 "$VENDOR_PATH" "$PLUGIN_PATH"
+  : >"$STATE_DIR/legacy-wrapper-restored"
+  log "restored the official OpenCode plugin from the legacy wrapper"
 fi
+[[ -f "$PLUGIN_PATH" ]] || fail \
+  "official OpenCode plugin not found; rerun the official claude-mem installer"
 
-backup_once "$BRIDGE_PATH" "claude-mem-opencode-bridge.js"
+backup_once "$LEGACY_BRIDGE_PATH" "claude-mem-opencode-bridge.js"
 backup_once "$AGENT_PATH" "claude-mem-compressor.md"
-backup_once "$SERVICE_PATH" "claude-mem-worker.service"
+backup_once "$BRIDGE_RUNTIME_PATH" "bridge.mjs"
+backup_once "$OPENCODE_RUNTIME_CONFIG" "opencode.json"
+backup_once "$OPENCODE_ENV_PATH" "opencode-server.env"
+backup_once "$WORKER_SERVICE_PATH" "claude-mem-worker.service"
+backup_once "$OPENCODE_SERVICE_PATH" "claude-mem-opencode.service"
+backup_once "$BRIDGE_SERVICE_PATH" "claude-mem-opencode-bridge.service"
 
-if [[ ! -f "$STATE_DIR/service-state" ]]; then
-  {
-    systemctl --user is-enabled claude-mem-worker.service 2>/dev/null || true
-    systemctl --user is-active claude-mem-worker.service 2>/dev/null || true
-  } >"$STATE_DIR/service-state"
+if [[ -f "$STATE_DIR/service-state" && ! -f "$STATE_DIR/worker-service-state" ]]; then
+  cp -- "$STATE_DIR/service-state" "$STATE_DIR/worker-service-state"
 fi
+save_service_state claude-mem-worker.service "$STATE_DIR/worker-service-state"
+save_service_state claude-mem-opencode.service "$STATE_DIR/opencode-service-state"
+save_service_state claude-mem-opencode-bridge.service "$STATE_DIR/bridge-service-state"
 
 if [[ ! -f "$STATE_DIR/settings-original.json" ]]; then
   SETTINGS_PATH="$SETTINGS_PATH" STATE_PATH="$STATE_DIR/settings-original.json" "$NODE_BIN" <<'NODE'
@@ -171,8 +200,25 @@ fs.writeFileSync(process.env.STATE_PATH, `${JSON.stringify(original, null, 2)}\n
 NODE
 fi
 
-install -m 0644 "$SCRIPT_DIR/src/claude-mem.js" "$PLUGIN_PATH"
-install -m 0644 "$SCRIPT_DIR/src/claude-mem-opencode-bridge.js" "$BRIDGE_PATH"
+if [[ ! -f "$OPENCODE_ENV_PATH" ]]; then
+  OPENCODE_ENV_PATH="$OPENCODE_ENV_PATH" "$NODE_BIN" <<'NODE'
+const crypto = require("node:crypto")
+const fs = require("node:fs")
+const password = `ocs_${crypto.randomBytes(24).toString("hex")}`
+fs.writeFileSync(
+  process.env.OPENCODE_ENV_PATH,
+  `OPENCODE_SERVER_USERNAME=opencode\nOPENCODE_SERVER_PASSWORD=${password}\n`,
+  { mode: 0o600 },
+)
+NODE
+elif ! grep -q '^OPENCODE_SERVER_PASSWORD=.' "$OPENCODE_ENV_PATH"; then
+  fail "OpenCode server credential file is missing OPENCODE_SERVER_PASSWORD: $OPENCODE_ENV_PATH"
+fi
+chmod 600 "$OPENCODE_ENV_PATH"
+
+rm -f -- "$LEGACY_BRIDGE_PATH"
+install -m 0644 "$SCRIPT_DIR/src/bridge.mjs" "$BRIDGE_RUNTIME_PATH"
+install -m 0600 "$SCRIPT_DIR/config/opencode.json" "$OPENCODE_RUNTIME_CONFIG"
 install -m 0644 "$SCRIPT_DIR/src/claude-mem-compressor.md" "$AGENT_PATH"
 
 SETTINGS_PATH="$SETTINGS_PATH" WORKDIR="$WORKDIR" "$NODE_BIN" <<'NODE'
@@ -199,7 +245,7 @@ Object.assign(settings, {
   CLAUDE_MEM_OPENROUTER_API_KEY: alreadyConfigured
     ? settings.CLAUDE_MEM_OPENROUTER_API_KEY
     : `ocb_${crypto.randomBytes(24).toString("hex")}`,
-  CLAUDE_MEM_OPENROUTER_MODEL: "gpt-5.3-codex-spark",
+  CLAUDE_MEM_OPENROUTER_MODEL: "gpt-5.6-luna-fast",
   CLAUDE_MEM_OPENROUTER_BASE_URL: bridgeBaseUrl,
   CLAUDE_MEM_OPENROUTER_APP_NAME: "claude-mem-opencode-bridge",
   CLAUDE_MEM_EXCLUDED_PROJECTS: [...exclusions].join(","),
@@ -211,7 +257,7 @@ NODE
 
 WORKER_DIR="$(dirname -- "$WORKER_SCRIPT")"
 BUN_DIR="$(dirname -- "$BUN_BIN")"
-cat >"$SERVICE_PATH" <<EOF
+cat >"$WORKER_SERVICE_PATH" <<EOF
 [Unit]
 Description=Claude Mem Worker
 After=network-online.target
@@ -231,16 +277,58 @@ RestartSec=5
 [Install]
 WantedBy=default.target
 EOF
-chmod 600 "$SERVICE_PATH"
+
+cat >"$OPENCODE_SERVICE_PATH" <<EOF
+[Unit]
+Description=Dedicated OpenCode server for claude-mem compression
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=$WORKDIR
+UnsetEnvironment=HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_TAB_ID HERDR_WORKSPACE_ID
+Environment=OPENCODE_PURE=1
+Environment=OPENCODE_CONFIG=$OPENCODE_RUNTIME_CONFIG
+EnvironmentFile=$OPENCODE_ENV_PATH
+ExecStart="$OPENCODE_BIN" serve --pure --hostname 127.0.0.1 --port 37711
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+EOF
+
+cat >"$BRIDGE_SERVICE_PATH" <<EOF
+[Unit]
+Description=OpenAI-compatible bridge from claude-mem to OpenCode
+Requires=claude-mem-opencode.service
+After=claude-mem-opencode.service
+
+[Service]
+Type=simple
+UnsetEnvironment=HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_TAB_ID HERDR_WORKSPACE_ID
+EnvironmentFile=$OPENCODE_ENV_PATH
+ExecStart="$NODE_BIN" "$BRIDGE_RUNTIME_PATH"
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+EOF
+chmod 600 "$WORKER_SERVICE_PATH" "$OPENCODE_SERVICE_PATH" "$BRIDGE_SERVICE_PATH"
 
 systemctl --user daemon-reload
 if ! $NO_START; then
   "$BUN_BIN" "$WORKER_SCRIPT" stop >/dev/null 2>&1 || true
-  systemctl --user enable claude-mem-worker.service
+  systemctl --user enable \
+    claude-mem-worker.service \
+    claude-mem-opencode.service \
+    claude-mem-opencode-bridge.service
   systemctl --user restart claude-mem-worker.service
+  systemctl --user restart claude-mem-opencode.service
+  systemctl --user restart claude-mem-opencode-bridge.service
 fi
 
 log "installation complete"
-log "restart OpenCode completely, then run: ./install.sh --dry-run"
 log "worker health: curl http://127.0.0.1:37700/health"
-log "bridge health (after OpenCode restarts): curl http://127.0.0.1:37710/health"
+log "bridge health: curl http://127.0.0.1:37710/health (upstream=true verifies OpenCode)"

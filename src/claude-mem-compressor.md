@@ -2,7 +2,7 @@
 description: Internal text-only agent used by the local claude-mem OpenCode inference bridge.
 mode: subagent
 hidden: true
-model: openai/gpt-5.3-codex-spark
+model: openai/gpt-5.6-luna-fast
 permission:
   "*": deny
   read: deny

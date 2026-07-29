@@ -7,96 +7,112 @@ opencode --version
 node --version
 bun --version
 systemctl --user status claude-mem-worker.service
+systemctl --user status claude-mem-opencode.service
+systemctl --user status claude-mem-opencode-bridge.service
 curl -i http://127.0.0.1:37700/health
 curl -i http://127.0.0.1:37710/health
 ```
 
-Logs are normally available at:
+The Bridge health response reports `"upstream":true` when its authenticated OpenCode health request succeeds. Direct `37711` checks require the Basic Auth values in `~/.claude-mem/opencode-server.env`; do not print those values in diagnostic output.
 
-```text
-~/.claude-mem/logs/
-~/.local/share/opencode/log/opencode.log
+Inspect service logs with:
+
+```bash
+journalctl --user -u claude-mem-worker.service --since today
+journalctl --user -u claude-mem-opencode.service --since today
+journalctl --user -u claude-mem-opencode-bridge.service --since today
 ```
 
-Do not include `~/.claude-mem/settings.json`, OpenCode authentication files, Bearer tokens, or raw private conversations in a public issue.
+Do not include `~/.claude-mem/settings.json`, `~/.claude-mem/opencode-server.env`, OpenCode authentication files, tokens, raw private conversations, databases, or unredacted logs in a public issue.
 
 ## Bridge Health Check Fails
 
-The bridge runs inside OpenCode, not in the systemd Worker. Completely quit every OpenCode process and start OpenCode again after installing or changing the plugin.
-
-Check whether another process owns port `37710`:
+The Bridge is an independent systemd service. It does not depend on an interactive OpenCode window and does not require that application to be restarted.
 
 ```bash
-ss -ltnp 'sport = :37710'
+systemctl --user restart claude-mem-opencode.service
+systemctl --user restart claude-mem-opencode-bridge.service
 ```
 
-Only one OpenCode process can host this bridge on a machine at a time.
+If Bridge health returns `503`, check OpenCode health and the OpenCode service journal first. The Bridge waits up to 30 seconds for `127.0.0.1:37711` during startup.
+
+Check fixed port ownership:
+
+```bash
+ss -ltnp 'sport = :37700'
+ss -ltnp 'sport = :37710'
+ss -ltnp 'sport = :37711'
+```
 
 ## Worker Health Check Fails
-
-Inspect the user service:
 
 ```bash
 systemctl --user status claude-mem-worker.service
 journalctl --user -u claude-mem-worker.service --since today
 ```
 
-If Bun or the upstream Worker moved, rerun `./install.sh`. The installer regenerates the service from the current `bun` command and Worker path.
+If Bun or the upstream Worker moved, rerun `./install.sh`. It regenerates the service using the current absolute paths.
+
+## OpenCode Service Fails
+
+Confirm the configured executable and dedicated work directory exist:
+
+```bash
+systemctl --user cat claude-mem-opencode.service
+ls -ld ~/.claude-mem/opencode-bridge-workdir
+```
+
+Verify `openai/gpt-5.6-luna-fast` appears in `opencode models` and works through the same OpenCode authentication. The Bridge cannot repair OAuth, account access, provider rate limits, or model entitlement.
+
+Both dedicated units must reference `~/.claude-mem/opencode-server.env`. Do not use `systemctl show` to print the service environment in shared logs.
 
 ## Unauthorized Response
 
-`401 Unauthorized` means the Worker and bridge do not share the same local Bridge Token. Do not put an OpenAI, OpenRouter, or OAuth credential in this field.
+`401 Unauthorized` means the Worker and Bridge do not share the same local Bridge Token. Do not put an OpenAI, OpenRouter, or OAuth credential in this field.
 
-Rerun the installer to preserve an existing valid bridge configuration or generate a new token when the bridge configuration is absent:
+Rerun the installer to preserve an existing valid Bridge configuration or generate a new token when the Bridge configuration is absent:
 
 ```bash
 ./install.sh
 ```
 
-## Model Or OAuth Failure
+## Herdr State Appears In Internal Sessions
 
-Verify the model appears in OpenCode and can answer in a normal session:
+Both dedicated units must contain this directive:
 
-```bash
-opencode models
+```ini
+UnsetEnvironment=HERDR_ENV HERDR_PANE_ID HERDR_SOCKET_PATH HERDR_TAB_ID HERDR_WORKSPACE_ID
 ```
 
-The bridge cannot repair OpenCode OAuth, account access, provider rate limits, or model entitlement.
-
-## Plugin Export Is Not A Function
-
-Check the wrapper export:
-
-```bash
-node -e 'import("file://" + process.env.HOME + "/.config/opencode/plugins/claude-mem.js").then(m => console.log(Object.fromEntries(Object.entries(m).map(([k,v]) => [k, typeof v]))))'
-```
-
-Expected output:
-
-```text
-{ default: 'function' }
-```
-
-If `~/.config/opencode/claude-mem-vendor.js` is missing or contains the wrapper, rerun the official pinned installer to regenerate the upstream Bundle before reinstalling this bridge.
+The OpenCode unit must also start with `serve --pure`. Regenerate the units with `./install.sh` if either condition is missing.
 
 ## HTTP Error Reference
 
 | Status | Meaning |
 |---|---|
-| `400` | Empty body, invalid JSON, or missing/empty `messages` |
+| `400` | Invalid JSON or missing/empty `messages` |
 | `401` | Missing or incorrect Bridge Token |
 | `404` | Method or path is not supported |
 | `413` | Request body exceeds `2 MiB` |
 | `429` | The bounded request queue is full |
 | `500` | Session creation, inference, or response parsing failed |
-| `504` | OpenCode inference exceeded 120 seconds after acquiring the execution slot |
+| `503` | The dedicated OpenCode Server is unavailable |
+| `504` | OpenCode inference exceeded 120 seconds |
 
-## Residual Internal Sessions
+An empty Assistant response with `finish: stop` and no error is a valid skip result, so the Bridge returns HTTP `200`. `OpenCode returned an incomplete empty response` means the empty response lacked a normal completion state and requires inspection of the original OpenCode session.
 
-Session deletion is best-effort. Use the database query documented in [the architecture document](architecture.zh-CN.md#135-递归检查) only after confirming the local OpenCode database schema and location for your version.
+## Services Stop After Logout
 
-## Upstream Repair Overwrote The Wrapper
+Check whether the user systemd manager is allowed to remain active:
 
-The official `claude-mem` installer or repair flow may replace `~/.config/opencode/plugins/claude-mem.js`. Once compatibility with the installed upstream version is confirmed, rerun this project's installer.
+```bash
+loginctl show-user "$USER" -p Linger
+```
 
-Do not reinstall this bridge across a different `claude-mem` version without reviewing compatibility first.
+If the result is `Linger=no`, enabling it depends on local host policy and privileges. The installer does not change Linger automatically.
+
+## Upgrading From The Former Plugin Bridge
+
+The installer detects the former `claude-mem.js` wrapper by its `claude-mem-vendor.js` reference. If the vendor bundle is present, it restores the official plugin and removes the former `plugins/claude-mem-opencode-bridge.js` file.
+
+If the wrapper exists but the vendor bundle is missing, stop and rerun the official pinned claude-mem installer before retrying. Do not copy the wrapper into the vendor path.

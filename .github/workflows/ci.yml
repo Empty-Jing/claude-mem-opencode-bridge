@@ -19,13 +19,13 @@ jobs:
 
       - name: Check JavaScript syntax
         run: |
-          node --check src/claude-mem.js
-          node --check src/claude-mem-opencode-bridge.js
+          node --check src/bridge.mjs
+          node --check tests/bridge-empty-response.mjs
 
       - name: Check JSON files
         run: |
           node -e 'for (const file of process.argv.slice(1)) JSON.parse(require("node:fs").readFileSync(file, "utf8"))' \
-            config/settings.example.json .markdownlint.json package.json
+            config/opencode.json config/settings.example.json .markdownlint.json package.json
 
       - name: Check shell scripts
         run: >-
@@ -39,6 +39,9 @@ jobs:
 
       - name: Test repeat install and uninstall
         run: bash tests/install-smoke.sh
+
+      - name: Test empty compression response
+        run: node tests/bridge-empty-response.mjs
 
       - name: Check example systemd unit
         run: bash tests/systemd-unit-smoke.sh
